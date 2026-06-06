@@ -15,24 +15,29 @@
  */
 package com.android.ons;
 
+import static com.android.internal.telephony.util.TelephonyUtils.TELEPHONY_FEATURE_ENFORCEMENT_VENDOR_API_LEVEL;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.anyInt;
+import static org.mockito.Mockito.spy;
 
 import android.compat.testing.PlatformCompatChangeRule;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.RemoteException;
 import android.os.UserManager;
@@ -49,6 +54,8 @@ import androidx.test.runner.AndroidJUnit4;
 import com.android.internal.telephony.IOns;
 import com.android.internal.telephony.ISetOpportunisticDataCallback;
 import com.android.internal.telephony.IUpdateAvailableNetworksCallback;
+import com.android.internal.telephony.flags.Flags;
+import com.android.ons.ONSProfileDownloader;
 
 import libcore.junit.util.compat.CoreCompatChangeRule.EnableCompatChanges;
 
@@ -120,6 +127,8 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
     private Context mMockContext;
     @Mock
     private PackageManager mPackageManager;
+    @Mock
+    private ONSProfileDownloader mMockONSProfileDownloader;
 
     @Before
     public void setUp() throws Exception {
@@ -363,6 +372,7 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
 
         // Assume carrier app has updated available networks at first.
         // Then system app updated available networks which is not standalone.
+        mReady = false;
         try {
             iOpportunisticNetworkService.updateAvailableNetworks(
                     availableNetworkInfos, mUpdateAvailableNetworksCallback, pkgForDebug);
@@ -370,22 +380,26 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
             Log.e(TAG, "RemoteException", ex);
             fail("Unexpected RemoteException");
         }
+        waitUntilReady();
         verify(mockProfileSelector, never()).startProfileSelection(any(), any());
 
         // System app updated available networks which contain standalone network.
         doReturn(true).when(mockProfileSelector).containStandaloneOppSubs(any());
+        mReady = false;
         try {
             iOpportunisticNetworkService.updateAvailableNetworks(
                     availableNetworkInfos, mUpdateAvailableNetworksCallback, pkgForDebug);
         } catch (RemoteException ex) {
             Log.e(TAG, "RemoteException", ex);
         }
+        waitUntilReady();
         verify(mockProfileSelector, times(1))
                 .startProfileSelection(any(), eq(mUpdateAvailableNetworksCallback));
 
         // System app updated available networks which equal to null.
         // Case1: start carrier app request, if there is a carrier app request.
         availableNetworkInfos.clear();
+        clearInvocations(mockProfileSelector);
         runUntilReady(
                 () -> {
                     try {
@@ -397,17 +411,19 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
                         Log.e(TAG, "RemoteException", ex);
                     }
                 });
-        verify(mockProfileSelector, times(2)).startProfileSelection(any(), any());
+        verify(mockProfileSelector, times(1)).startProfileSelection(any(), any());
 
         // System app updated available networks which equal to null.
         // Case2: stop profile selection, if there is no any carrier app request.
         doReturn(null).when(mockONSConfigInputHashMap).get(CARRIER_APP_CONFIG_NAME);
+        mReady = false;
         try {
             iOpportunisticNetworkService.updateAvailableNetworks(
                     availableNetworkInfos, mUpdateAvailableNetworksCallback, pkgForDebug);
         } catch (RemoteException ex) {
             Log.e(TAG, "RemoteException", ex);
         }
+        waitUntilReady();
         verify(mockProfileSelector, times(1)).stopProfileSelection(any());
     }
 
@@ -474,10 +490,9 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
             fail("Not expect exception " + e.getMessage());
         }
 
-        // Replace field to set SDK version of vendor partition to Android V
-        int vendorApiLevel = Build.VERSION_CODES.VANILLA_ICE_CREAM;
+        // Replace field to set vendor API level to the one where the exceptions are enabled.
         replaceInstance(OpportunisticNetworkService.class, "mVendorApiLevel",
-                mOpportunisticNetworkService, vendorApiLevel);
+                mOpportunisticNetworkService, TELEPHONY_FEATURE_ENFORCEMENT_VENDOR_API_LEVEL);
 
         // FEATURE_TELEPHONY_DATA is not defined, expect UnsupportedOperationException.
         when(mPackageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_DATA))
@@ -681,12 +696,14 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
         availableNetworkInfos.add(availableNetworkInfo);
 
         setAndAssertEnableState(true);
+        mReady = false;
         try {
             iOpportunisticNetworkService.updateAvailableNetworks(
                     availableNetworkInfos, mUpdateAvailableNetworksCallback, pkgForDebug);
         } catch (RemoteException e) {
             Log.e(TAG, "RemoteException", e);
         }
+        waitUntilReady();
         verify(mockProfileSelector)
                 .startProfileSelection(availableNetworkInfos, mUpdateAvailableNetworksCallback);
     }
@@ -701,5 +718,64 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
     private void setAndAssertEnableState(boolean enable) throws Exception {
         iOpportunisticNetworkService.setEnable(enable, pkgForDebug);
         assertEquals(enable, iOpportunisticNetworkService.isEnabled(pkgForDebug));
+    }
+
+    private Handler getOnsHandler() throws Exception {
+        Field handlerField = OpportunisticNetworkService.class.getDeclaredField("mHandler");
+        handlerField.setAccessible(true);
+        return (Handler) handlerField.get(mOpportunisticNetworkService);
+    }
+
+
+    @Test
+    public void testOnStartCommandWithEsimDownloadAction_flagEnabled() throws Exception {
+        mSetFlagsRule.enableFlags(Flags.FLAG_ENABLE_ONS_CLEANUP);
+
+        Field activatorField =
+                OpportunisticNetworkService.class.getDeclaredField("mONSProfileActivator");
+        activatorField.setAccessible(true);
+        ONSProfileActivator realActivator =
+                (ONSProfileActivator) activatorField.get(mOpportunisticNetworkService);
+
+        Field downloaderField =
+                ONSProfileActivator.class.getDeclaredField("mONSProfileDownloader");
+        downloaderField.setAccessible(true);
+        downloaderField.set(realActivator, mMockONSProfileDownloader);
+
+        Intent intent = new Intent(ONSProfileDownloader.ACTION_ONS_ESIM_DOWNLOAD);
+        mOpportunisticNetworkService.onStartCommand(intent, 0, 1);
+
+        setReady(false);
+        getOnsHandler().post(() -> {
+            verify(mMockONSProfileDownloader, never()).onCallbackIntentReceived(any(), anyInt());
+            setReady(true);
+        });
+        waitUntilReady(500);
+    }
+
+    @Test
+    public void testOnStartCommandWithEsimDownloadAction_flagDisabled() throws Exception {
+        mSetFlagsRule.disableFlags(Flags.FLAG_ENABLE_ONS_CLEANUP);
+
+        Field activatorField =
+                OpportunisticNetworkService.class.getDeclaredField("mONSProfileActivator");
+        activatorField.setAccessible(true);
+        ONSProfileActivator realActivator =
+                (ONSProfileActivator) activatorField.get(mOpportunisticNetworkService);
+
+        Field downloaderField =
+                ONSProfileActivator.class.getDeclaredField("mONSProfileDownloader");
+        downloaderField.setAccessible(true);
+        downloaderField.set(realActivator, mMockONSProfileDownloader);
+
+        Intent intent = new Intent(ONSProfileDownloader.ACTION_ONS_ESIM_DOWNLOAD);
+        mOpportunisticNetworkService.onStartCommand(intent, 0, 1);
+
+        setReady(false);
+        getOnsHandler().post(() -> {
+            verify(mMockONSProfileDownloader).onCallbackIntentReceived(any(), anyInt());
+            setReady(true);
+        });
+        waitUntilReady(500);
     }
 }

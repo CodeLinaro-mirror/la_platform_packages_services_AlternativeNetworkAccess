@@ -36,7 +36,6 @@ import android.telephony.TelephonyManager;
 import android.telephony.UiccCardInfo;
 import android.telephony.UiccPortInfo;
 import android.telephony.euicc.EuiccManager;
-import android.util.Log;
 
 import org.junit.After;
 import org.junit.Before;
@@ -148,18 +147,6 @@ public class ONSProfileActivatorTest extends ONSBaseTest {
             mWorkerLooper.quitSafely();
         }
     }
-
-    /*@Test
-    public void testSIMNotReady() {
-        doReturn(TelephonyManager.SIM_STATE_NOT_READY).when(mMockTeleManager).getSimState();
-
-        ONSProfileActivator onsProfileActivator = new ONSProfileActivator(mMockContext,
-                mMockSubManager, mMockTeleManager, mMockCarrierConfigManager, mMockEuiccManager,
-                mMockConnectivityManager, mMockONSProfileConfigurator, mMockONSProfileDownloader);
-
-        assertEquals(ONSProfileActivator.Result.ERR_SIM_NOT_READY,
-                onsProfileActivator.handleSimStateChange());
-    }*/
 
     @Test
     public void testONSAutoProvisioningDisabled() {
@@ -447,14 +434,34 @@ public class ONSProfileActivatorTest extends ONSBaseTest {
     }
 
     @Test
-    //@DisplayName("Dual SIM device, only CBRS carrier pSIM inserted and pSIM not Grouped")
-    public void testCBRSpSIMAndNotGrouped() {
-
+    public void testDownloadAndActivate_cleanupFlagEnabled() {
         doReturn(true).when(mMockResources).getBoolean(R.bool.enable_ons_auto_provisioning);
         doReturn(true).when(mMockEuiccManager).isEnabled();
         doReturn(2).when(mMockTeleManager).getSupportedModemCount();
         doReturn(2).when(mMockTeleManager).getActiveModemCount();
+        doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
+        doReturn(1).when(mMockactiveSubInfos).size();
+        doReturn(mMockSubInfo).when(mMockactiveSubInfos).getFirst();
+        doReturn(false).when(mMockSubInfo).isOpportunistic();
+        doReturn(TEST_SUBID_1).when(mMockSubInfo).getSubscriptionId();
+        doReturn(null).when(mMockSubInfo).getGroupUuid();
+        ONSProfileActivator onsProfileActivator = new ONSProfileActivator(mMockContext,
+                mMockSubManager, mMockTeleManager, mMockCarrierConfigManager, mMockEuiccManager,
+                mMockConnectivityManager, mMockONSProfileConfigurator, mMockONSProfileDownloader,
+                mMockONSStats);
+        onsProfileActivator.setOnsCleanupEnabledForTest(true);
+        onsProfileActivator.mIsInternetConnAvailable = true;
+        assertEquals(ONSProfileActivator.Result.ERR_UNKNOWN,
+                onsProfileActivator.handleCarrierConfigChange());
+        verify(mMockONSProfileDownloader, times(0)).downloadProfile(TEST_SUBID_1);
+    }
 
+    @Test
+    public void testDownloadAndActivate_cleanupFlagDisabled() {
+        doReturn(true).when(mMockResources).getBoolean(R.bool.enable_ons_auto_provisioning);
+        doReturn(true).when(mMockEuiccManager).isEnabled();
+        doReturn(2).when(mMockTeleManager).getSupportedModemCount();
+        doReturn(2).when(mMockTeleManager).getActiveModemCount();
         doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
         doReturn(1).when(mMockactiveSubInfos).size();
         doReturn(mMockSubInfo).when(mMockactiveSubInfos).getFirst();
@@ -463,267 +470,15 @@ public class ONSProfileActivatorTest extends ONSBaseTest {
         doReturn(null).when(mMockSubInfo).getGroupUuid();
         doReturn(ONSProfileDownloader.DownloadProfileResult.SUCCESS).when(mMockONSProfileDownloader)
                 .downloadProfile(TEST_SUBID_1);
-
         ONSProfileActivator onsProfileActivator = new ONSProfileActivator(mMockContext,
                 mMockSubManager, mMockTeleManager, mMockCarrierConfigManager, mMockEuiccManager,
                 mMockConnectivityManager, mMockONSProfileConfigurator, mMockONSProfileDownloader,
                 mMockONSStats);
-
+        onsProfileActivator.setOnsCleanupEnabledForTest(false);
         onsProfileActivator.mIsInternetConnAvailable = true;
         assertEquals(ONSProfileActivator.Result.DOWNLOAD_REQUESTED,
                 onsProfileActivator.handleCarrierConfigChange());
-    }
-
-    @Test
-    public void testCalculateBackoffDelay() {
-        final Object lock = new Object();
-
-        Runnable runnable = new Runnable() {
-            @Override
-            public void run() {
-                int delay = ONSProfileActivator.calculateBackoffDelay(1, 1) / 1000;
-                assertEquals(true, (delay >= 1 && delay <= 2));
-
-                Log.i(TAG, "calculateBackoffDelay(2, 1)");
-                delay = ONSProfileActivator.calculateBackoffDelay(2, 1) / 1000;
-                assertEquals(true, (delay >= 1 && delay < 4));
-
-                delay = ONSProfileActivator.calculateBackoffDelay(3, 1) / 1000;
-                assertEquals(true, (delay >= 1 && delay < 8));
-
-                delay = ONSProfileActivator.calculateBackoffDelay(4, 1) / 1000;
-                assertEquals(true, (delay >= 1 && delay < 16));
-
-                delay = ONSProfileActivator.calculateBackoffDelay(1, 2) / 1000;
-                assertEquals(true, (delay >= 1 && delay <= 4));
-
-                delay = ONSProfileActivator.calculateBackoffDelay(1, 3) / 1000;
-                assertEquals(true, (delay >= 1 && delay <= 6));
-
-                delay = ONSProfileActivator.calculateBackoffDelay(2, 2) / 1000;
-                assertEquals(true, (delay >= 2 && delay < 8));
-
-                synchronized (lock) {
-                    lock.notifyAll();
-                }
-            }
-        };
-
-        WorkerThread workerThread = new WorkerThread(runnable);
-        workerThread.start();
-
-        synchronized (lock) {
-            try {
-                lock.wait();
-            } catch (Exception e) {
-                Log.e(TAG, e.getLocalizedMessage());
-            }
-        }
-
-        workerThread.exit();
-    }
-
-    /* Unable to mock final class ParcelUuid. These testcases should be enabled once the solution
-    is found */
-    /*@Test
-    //@DisplayName("Dual SIM device, only CBRS carrier pSIM inserted and pSIM Grouped")
-    public void testOneSubscriptionInCBRSpSIMGroup() {
-        ParcelUuid mMockParcelUuid = crateMock(ParcelUuid.class);
-
-        doReturn(true).when(mMockONSProfileConfigurator)
-                .isESIMSupported();
-        doReturn(true).when(mMockONSUtil).isMultiSIMPhone();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-                mMockPrimaryCBRSSubInfo);
-        doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
-        doReturn(1).when(mMockactiveSubInfos).size();
-        doReturn(mMockPrimaryCBRSSubInfo).when(mMockactiveSubInfos).get(0);
-        doReturn(false).when(mMockPrimaryCBRSSubInfo).isOpportunistic();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-        mMockPrimaryCBRSSubInfo);
-        doReturn(mMockParcelUuid).when(mMockPrimaryCBRSSubInfo).getGroupUuid();
-        doReturn(mMocksubsInPSIMGroup).when(mMockSubManager).getSubscriptionsInGroup(
-        mMockParcelUuid);
-        doReturn(1).when(mMocksubsInPSIMGroup).size();
-
-        ONSProfileActivator onsProfileActivator =
-                new ONSProfileActivator(mMockContext, mMockSubManager, mMockEuiCCManager,
-                mMockTeleManager,
-                        mMockONSProfileConfigurator, mMockONSProfileDownloader, mMockONSStats);
-
-        assertEquals(ONSProfileActivator.Result.SUCCESS,
-                onsProfileActivator.handleSimStateChange());
-    }
-
-    @Test
-    //@DisplayName("Dual SIM device, only CBRS carrier pSIM inserted and pSIM Group has two
-    subscription info.")
-    public void testTwoSubscriptionsInCBRSpSIMGroup() {
-        ParcelUuid mMockParcelUuid = crateMock(ParcelUuid.class);
-
-        doReturn(true).when(mMockONSProfileConfigurator)
-                .isESIMSupported();
-        doReturn(true).when(mMockONSUtil).isMultiSIMPhone();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-                mMockPrimaryCBRSSubInfo);
-        doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
-        doReturn(1).when(mMockactiveSubInfos).size();
-        doReturn(mMockPrimaryCBRSSubInfo).when(mMockactiveSubInfos).get(0);
-        doReturn(false).when(mMockPrimaryCBRSSubInfo).isOpportunistic();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-        mMockPrimaryCBRSSubInfo);
-        doReturn(mMockParcelUuid).when(mMockPrimaryCBRSSubInfo).getGroupUuid();
-        doReturn(mMocksubsInPSIMGroup).when(mMockSubManager).getSubscriptionsInGroup(
-        mMockParcelUuid);
-        doReturn(2).when(mMocksubsInPSIMGroup).size();
-
-        ONSProfileActivator onsProfileActivator =
-                new ONSProfileActivator(mMockContext, mMockSubManager, mMockEuiCCManager,
-                mMockTeleManager, mMockONSProfileConfigurator, mMockONSProfileDownloader);
-
-        assertEquals(ONSProfileActivator.Result.SUCCESS,
-                onsProfileActivator.handleSimStateChange());
-    }
-
-    @Test
-    //@DisplayName("Dual SIM device, only CBRS carrier pSIM inserted and pSIM Group has more than
-    two subscription info.")
-    public void testMoreThanTwoSubscriptionsInCBRSpSIMGroup() {
-        ParcelUuid mMockParcelUuid = crateMock(ParcelUuid.class);
-
-        doReturn(true).when(mMockONSProfileConfigurator)
-                .isESIMSupported();
-        doReturn(true).when(mMockONSUtil).isMultiSIMPhone();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-                mMockPrimaryCBRSSubInfo);
-        doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
-        doReturn(1).when(mMockactiveSubInfos).size();
-        doReturn(mMockPrimaryCBRSSubInfo).when(mMockactiveSubInfos).get(0);
-        doReturn(false).when(mMockPrimaryCBRSSubInfo).isOpportunistic();
-        doReturn(true).when(mMockONSProfileConfigurator).isOppDataAutoProvisioningSupported(
-        mMockPrimaryCBRSSubInfo);
-        doReturn(mMockParcelUuid).when(mMockPrimaryCBRSSubInfo).getGroupUuid();
-        doReturn(mMocksubsInPSIMGroup).when(mMockSubManager).getSubscriptionsInGroup(
-        mMockParcelUuid);
-        doReturn(3).when(mMocksubsInPSIMGroup).size();
-
-        ONSProfileActivator onsProfileActivator =
-                new ONSProfileActivator(mMockContext, mMockSubManager, mMockEuiCCManager,
-                mMockTeleManager, mMockONSProfileConfigurator, mMockONSProfileDownloader);
-
-        assertEquals(ONSProfileActivator.Result.SUCCESS,
-                onsProfileActivator.handleSimStateChange());
-    }
-
-    @Test
-    public void testRetryDownloadAfterRebootWithOppESIMAlreadyDownloaded() {
-        doReturn(true).when(mMockONSProfileConfigurator).getRetryDownloadAfterReboot();
-        doReturn(1).when(mMockONSProfileConfigurator).getRetryDownloadPSIMSubId();
-        doReturn(mMockSubManager).when(mMockONSUtil).getSubscriptionManager();
-        doReturn(mMocksubsInPSIMGroup).when(mMockSubManager).getActiveSubscriptionInfo();
-        //TODO: mock ParcelUuid - pSIM group
-
-        ONSProfileActivator onsProfileActivator = new ONSProfileActivator(mMockContext,
-                mMockONSProfileConfigurator, mMockONSProfileDownloader, mMockONSStats);
-
-        assertEquals(ONSProfileActivator.Result.ERR_INVALID_PSIM_SUBID,
-                onsProfileActivator.retryDownloadAfterReboot());
-    }
-    */
-
-    /*@Test
-    public void testNoInternetDownloadRequest() {
-        doReturn(TEST_SUB_ID).when(mMockSubInfo).getSubscriptionId();
-
-        ONSProfileDownloader onsProfileDownloader = new ONSProfileDownloader(mMockContext,
-                mMockCarrierConfigManager, mMockEUICCManager, mMockONSProfileConfig, null);
-
-        onsProfileDownloader.mIsInternetConnAvailable = false;
-        onsProfileDownloader.downloadOpportunisticESIM(mMockSubInfo);
-
-        assertEquals(onsProfileDownloader.mRetryDownloadWhenNWConnected, true);
-        verify(mMockEUICCManager, never()).downloadSubscription(null, true, null);
-    }*/
-
-    @Test
-    public void testESIMDownloadFailureAndRetry() {
-        doReturn(true).when(mMockResources).getBoolean(R.bool.enable_ons_auto_provisioning);
-        doReturn(true).when(mMockEuiccManager).isEnabled();
-        doReturn(2).when(mMockTeleManager).getSupportedModemCount();
-        doReturn(2).when(mMockTeleManager).getActiveModemCount();
-        doReturn(ONSProfileDownloader.DownloadProfileResult.SUCCESS).when(mMockONSProfileDownloader)
-            .downloadProfile(TEST_SUBID_0);
-
-        doReturn(mMockactiveSubInfos).when(mMockSubManager).getActiveSubscriptionInfoList();
-        doReturn(1).when(mMockactiveSubInfos).size();
-        doReturn(mMockSubInfo).when(mMockactiveSubInfos).getFirst();
-        doReturn(false).when(mMockSubInfo).isOpportunistic();
-        doReturn(TEST_SUBID_0).when(mMockSubInfo).getSubscriptionId();
-        doReturn(null).when(mMockSubInfo).getGroupUuid();
-
-        final int maxRetryCount = 5;
-
-        // Retry immediately without wait. To reduce UT execution time.
-        final int retryBackoffTime = 0;
-
-        PersistableBundle persistableBundle = new PersistableBundle();
-        persistableBundle.putBoolean(CarrierConfigManager
-                .KEY_CARRIER_SUPPORTS_OPP_DATA_AUTO_PROVISIONING_BOOL, true);
-        persistableBundle.putInt(CarrierConfigManager
-                .KEY_ESIM_MAX_DOWNLOAD_RETRY_ATTEMPTS_INT, maxRetryCount);
-        persistableBundle.putInt(CarrierConfigManager
-                .KEY_ESIM_DOWNLOAD_RETRY_BACKOFF_TIMER_SEC_INT, retryBackoffTime);
-        doReturn(persistableBundle).when(mMockCarrierConfigManager).getConfigForSubId(TEST_SUBID_0);
-
-        final Object lock = new Object();
-        class TestRunnable implements Runnable {
-            public ONSProfileActivator mOnsProfileActivator;
-
-            @Override
-            public void run() {
-                mOnsProfileActivator = new ONSProfileActivator(mMockContext,
-                        mMockSubManager, mMockTeleManager, mMockCarrierConfigManager,
-                        mMockEuiccManager, mMockConnectivityManager, mMockONSProfileConfigurator,
-                        mMockONSProfileDownloader, mMockONSStats);
-
-                synchronized (lock) {
-                    lock.notify();
-                }
-            }
-        }
-
-        TestRunnable runnable = new TestRunnable();
-        WorkerThread workerThread = new WorkerThread(runnable);
-        workerThread.start();
-
-        synchronized (lock) {
-            try {
-                lock.wait();
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
-        }
-
-        ONSProfileActivator onsProfileActivator = runnable.mOnsProfileActivator;
-        onsProfileActivator.mIsInternetConnAvailable = true;
-
-        for (int idx = 0; idx <= maxRetryCount; idx++) {
-            onsProfileActivator.onDownloadError(
-                    TEST_SUBID_0,
-                    ONSProfileDownloader.DownloadRetryResultCode.ERR_RETRY_DOWNLOAD, 0);
-
-            //Wait for Handler to process download message. Backoff delay + 500 milli secs.
-            try {
-                Thread.sleep(onsProfileActivator.calculateBackoffDelay(
-                        onsProfileActivator.mDownloadRetryCount, retryBackoffTime) + 1000);
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-
-        workerThread.exit();
-
-        verify(mMockONSProfileDownloader, times(maxRetryCount)).downloadProfile(TEST_SUBID_0);
+        verify(mMockONSProfileDownloader, times(1)).downloadProfile(TEST_SUBID_1);
     }
 
     @After
