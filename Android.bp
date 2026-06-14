@@ -21,6 +21,9 @@ package {
 
 android_app {
     name: "ONS",
+    static_libs: [
+        "statslog-ons",
+    ],
     platform_apis: true,
     privileged: true,
     libs: [
@@ -29,7 +32,6 @@ android_app {
     ],
     srcs: [
         "src/**/*.java",
-        ":statslog-ons-java-gen",
     ],
     aaptflags: ["--auto-add-overlay"],
     certificate: "platform",
@@ -38,9 +40,10 @@ android_app {
     },
 }
 
-genrule {
-    name: "statslog-ons-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module ons --javaPackage com.android.ons --javaClass OnsStatsLog",
-    out: ["com/android/ons/OnsStatsLog.java"],
+java_stats_log_library {
+    name: "statslog-ons",
+    module_name: "ons",
+    package_name: "com.android.ons",
+    class_name: "OnsStatsLog",
+    sdk_version: "system_current",
 }
