@@ -210,6 +210,12 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
 
     @Test
     public void testHandleSimStateChange() {
+        // Instantiate a local, isolated service.
+        // Because we don't call initialize() on this local instance,
+        // it never registers the broadcast receivers that cause the race condition.
+        OpportunisticNetworkService isolatedOns = new OpportunisticNetworkService();
+        isolatedOns.mSubscriptionManager = mSubscriptionManager;
+
         ArrayList<String> mccMncs = new ArrayList<>();
         mccMncs.add("310210");
         AvailableNetworkInfo availableNetworkInfo = new AvailableNetworkInfo(1, 1, mccMncs,
@@ -227,18 +233,20 @@ public class OpportunisticNetworkServiceTest extends ONSBaseTest {
 
         // Case 1: There is no Carrier app using ONS.
         doReturn(null).when(mockONSConfigInputHashMap).get(CARRIER_APP_CONFIG_NAME);
-        mOpportunisticNetworkService.mIsEnabled = true;
-        mOpportunisticNetworkService.mONSConfigInputHashMap = mockONSConfigInputHashMap;
-        mOpportunisticNetworkService.handleSimStateChange();
+        isolatedOns.mIsEnabled = true;
+        isolatedOns.mONSConfigInputHashMap = mockONSConfigInputHashMap;
+        isolatedOns.handleSimStateChange();
         verify(mockONSConfigInputHashMap, never()).get(SYSTEM_APP_CONFIG_NAME);
 
         // Case 2: There is a Carrier app using ONS and no System app input.
         doReturn(subscriptionInfos).when(mSubscriptionManager).getActiveSubscriptionInfoList(false);
         doReturn(onsConfigInput).when(mockONSConfigInputHashMap).get(CARRIER_APP_CONFIG_NAME);
         doReturn(null).when(mockONSConfigInputHashMap).get(SYSTEM_APP_CONFIG_NAME);
-        mOpportunisticNetworkService.mIsEnabled = true;
-        mOpportunisticNetworkService.mONSConfigInputHashMap = mockONSConfigInputHashMap;
-        mOpportunisticNetworkService.handleSimStateChange();
+        isolatedOns.mIsEnabled = true;
+        isolatedOns.mONSConfigInputHashMap = mockONSConfigInputHashMap;
+        isolatedOns.handleSimStateChange();
+
+        // Strict verification is now 100% safe from background races
         verify(mockONSConfigInputHashMap, times(1)).get(SYSTEM_APP_CONFIG_NAME);
     }
 
