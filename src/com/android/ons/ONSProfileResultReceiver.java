@@ -21,6 +21,8 @@ import android.content.Intent;
 import android.telephony.TelephonyManager;
 import android.util.Log;
 
+import com.android.internal.telephony.flags.Flags;
+
 /**
  * ONSProfileResultReceiver triggered when an async requests such as download subscription,
  * activate subscription, delete subscription and switch to multi-SIM mode are processed.
@@ -38,6 +40,10 @@ public class ONSProfileResultReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (Flags.useOnsMainline()) {
+            Log.d(TAG, "useOnsMainline is true. ONSProfileResultReceiver early return.");
+            return;
+        }
         String action = intent.getAction();
         if (action == null) {
             return;

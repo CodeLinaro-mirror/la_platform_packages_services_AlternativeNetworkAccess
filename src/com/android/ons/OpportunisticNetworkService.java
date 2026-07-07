@@ -558,11 +558,19 @@ public class OpportunisticNetworkService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        if (Flags.useOnsMainline()) {
+            log("useOnsMainline is true. Legacy ONS onBind returns null.");
+            return null;
+        }
         return mBinder;
     }
 
     @Override
     public void onCreate() {
+        if (Flags.useOnsMainline()) {
+            log("useOnsMainline is true. Legacy ONS onCreate does nothing.");
+            return;
+        }
         startWorkerThreadAndInit();
 
         // register the service
@@ -576,6 +584,10 @@ public class OpportunisticNetworkService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (Flags.useOnsMainline()) {
+            log("useOnsMainline is true. Legacy ONS onStartCommand does nothing.");
+            return START_NOT_STICKY;
+        }
         mHandler.post(new Runnable() {
 
             private Intent mIntent = null;

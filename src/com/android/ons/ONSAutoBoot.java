@@ -22,6 +22,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import com.android.internal.telephony.flags.Flags;
+
 /**
  * ONSAutoBoot is a {@link BroadcastReceiver} that listens to
  * {@link Intent#ACTION_LOCKED_BOOT_COMPLETED} event. Once the event is received, it will start
@@ -33,6 +35,10 @@ public class ONSAutoBoot extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         Log.d(TAG, "Received " + intent.getAction());
+        if (Flags.useOnsMainline()) {
+            Log.d(TAG, "useOnsMainline is true. ONSAutoBoot early return.");
+            return;
+        }
         if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(intent.getAction())) {
             ComponentName comp = new ComponentName(context.getPackageName(),
                     OpportunisticNetworkService.class.getName());
