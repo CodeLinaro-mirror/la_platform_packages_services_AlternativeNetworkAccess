@@ -41,6 +41,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.RemoteException;
 import android.os.UserManager;
+import android.platform.test.annotations.DisableFlags;
 import android.platform.test.flag.junit.SetFlagsRule;
 import android.telephony.AvailableNetworkInfo;
 import android.telephony.CarrierConfigManager;
@@ -74,6 +75,7 @@ import java.util.HashMap;
 import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
+@DisableFlags(Flags.FLAG_USE_ONS_MAINLINE)
 public class OpportunisticNetworkServiceTest extends ONSBaseTest {
     // SetFlagsRule will be used for Telephony feature flag
     @Rule

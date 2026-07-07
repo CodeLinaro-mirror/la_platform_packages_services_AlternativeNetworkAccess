@@ -22,8 +22,23 @@ import android.content.Intent;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
+import org.junit.Rule;
 
+import android.platform.test.annotations.DisableFlags;
+import android.platform.test.annotations.EnableFlags;
+import android.platform.test.flag.junit.SetFlagsRule;
+import com.android.internal.telephony.flags.Flags;
+
+import androidx.test.runner.AndroidJUnit4;
+import org.junit.runner.RunWith;
+
+import static org.mockito.Mockito.*;
+
+@RunWith(AndroidJUnit4.class)
 public class ONSProfileResultReceiverTest extends ONSBaseTest {
+
+    @Rule
+    public final SetFlagsRule mSetFlagsRule = new SetFlagsRule();
 
     @Mock
     Context mMockContext;
@@ -62,5 +77,17 @@ public class ONSProfileResultReceiverTest extends ONSBaseTest {
             fail("Exception should not be thrown");
         }
 
+    }
+
+    @Test
+    @EnableFlags(Flags.FLAG_USE_ONS_MAINLINE)
+    public void testMainlineFlagEnabled_earlyReturn() {
+        ONSProfileResultReceiver onsReceiver = new ONSProfileResultReceiver();
+        Intent intent = new Intent();
+        intent.setAction("com.android.ons.TEST_ACTION");
+
+        onsReceiver.onReceive(mMockContext, intent);
+
+        verify(mMockContext, never()).startService(any(Intent.class));
     }
 }
