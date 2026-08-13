@@ -24,10 +24,14 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -191,6 +195,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
     @After
     public void tearDown() throws Exception {
         removeISubService();
+        OnsMetricsStats.setInstanceForTest(new OnsMetricsStats());
         super.tearDown();
     }
 
@@ -545,7 +550,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
     @Test
     @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
     public void testSelectProfileForDataWithValidSub_telemetryEnabled_systemCaller() {
-        Context mockContext = org.mockito.Mockito.mock(Context.class);
+        Context mockContext = mock(Context.class);
         doReturn(Context.TELEPHONY_SUBSCRIPTION_SERVICE).when(mockContext)
                 .getSystemServiceName(SubscriptionManager.class);
         doReturn(Context.TELEPHONY_SERVICE).when(mockContext)
@@ -589,7 +594,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
     @Test
     @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
     public void testSelectProfileForDataWithValidSub_telemetryEnabled_carrierCaller() {
-        Context mockContext = org.mockito.Mockito.mock(Context.class);
+        Context mockContext = mock(Context.class);
         doReturn(Context.TELEPHONY_SUBSCRIPTION_SERVICE).when(mockContext)
                 .getSystemServiceName(SubscriptionManager.class);
         doReturn(Context.TELEPHONY_SERVICE).when(mockContext)
@@ -1023,8 +1028,6 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
         initONSProfileSelector();
 
         int portIdx = mONSProfileSelector.getAvailableESIMPortIndex();
-
-        /* one of the opportunistic eSIM port should be selected */
         assertTrue(portIdx == 0 || portIdx == 1);
     }
 
@@ -1194,7 +1197,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
     public void testStartProfileSelection_telemetryWrapperSetup() throws Exception {
         int subId = 5;
 
-        Context mockContext = org.mockito.Mockito.mock(Context.class);
+        Context mockContext = mock(Context.class);
         doReturn(Context.TELEPHONY_SUBSCRIPTION_SERVICE).when(mockContext)
                 .getSystemServiceName(SubscriptionManager.class);
         doReturn(Context.TELEPHONY_SERVICE).when(mockContext)
@@ -1399,4 +1402,64 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
 
         assertTrue(cb.mTelemetrySwitchLatency >= 100);
     }
+
+    @Test
+    @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
+    public void testLoggingSetOpptCallback_verifiesMetricsLogging() {
+        initONSProfileSelector();
+        OnsMetricsStats mMockMetricsStats = mock(OnsMetricsStats.class);
+        OnsMetricsStats.setInstanceForTest(mMockMetricsStats);
+
+            int testSubId = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID;
+
+            ArgumentCaptor<Consumer<Integer>> callbackCaptor =
+                ArgumentCaptor.forClass((Class) Consumer.class);
+            doNothing().when(mSubscriptionManager).setPreferredDataSubscriptionId(
+                    eq(testSubId), eq(false), any(), callbackCaptor.capture());
+
+            mONSProfileSelector.selectProfileForData(testSubId, false, null);
+
+            Consumer<Integer> callback = callbackCaptor.getAllValues().get(0);
+            assertNotNull(callback);
+            callback.accept(TelephonyManager.SET_OPPORTUNISTIC_SUB_SUCCESS);
+
+            verify(mMockMetricsStats).logPreferredSubSwitch(
+                    eq(OnsMetricsStats.PREFER_SWITCH_SUCCESS),      /* resultCode */
+                    eq(OnsMetricsStats.CALLER_SYSTEM),              /* callerType */
+                    eq(OnsMetricsStats.DIRECTION_CLEAR_PREFERRED),  /* direction */
+                    eq(false),                                      /* isValidationRequested */
+                    eq(-1),                                         /* carrierId */
+                    anyLong(),                                      /* latencyMillis */
+                    eq(0L),                                         /* validationLatencyMillis */
+                    eq(OnsMetricsStats.LOGGING_SOURCE_PLATFORM)     /* loggingSource */
+            );
+
+    }
+
+    @Test
+    @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
+    public void testLoggingUpdateNetworksCallback_verifiesMetricsLogging() {
+        initONSProfileSelector();
+        OnsMetricsStats mMockMetricsStats = mock(OnsMetricsStats.class);
+        OnsMetricsStats.setInstanceForTest(mMockMetricsStats);
+
+            mONSProfileSelector.startProfileSelection(null, null);
+
+            verify(mMockMetricsStats).logUpdateAvailableNetworks(
+                    eq(OnsMetricsStats.UPDATE_NET_INVALID_ARGUMENTS),/* resultCode */
+                    eq(OnsMetricsStats.CALLER_SYSTEM),              /* callerType */
+                    anyLong(),                                      /* latencyMillis */
+                    eq(-1),                                         /* carrierId */
+                    eq(false),                                      /* scanOccurred */
+                    eq(0L),                                         /* scanLatencyMillis */
+                    eq(OnsMetricsStats.BAND_UNKNOWN),               /* bandScanned */
+                    eq(0),                                          /* cellsScanned */
+                    eq(0),                                          /* cellsMatched */
+                    eq(0L),                                         /* switchLatencyMillis */
+                    eq(false),                                      /* switchOccurred */
+                    eq(OnsMetricsStats.LOGGING_SOURCE_PLATFORM)     /* loggingSource */
+            );
+
+    }
+
 }
