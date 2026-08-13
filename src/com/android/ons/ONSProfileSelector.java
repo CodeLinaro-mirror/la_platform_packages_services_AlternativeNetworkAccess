@@ -1150,14 +1150,15 @@ public class ONSProfileSelector {
             Log.d(TAG, "metrics flag enabled - logging OnsPreferredSubSwitch: outcome="
                     + telemetryResult + ", latencyMillis=" + latencyMillis);
 
-            OnsMetricsStats.logPreferredSubSwitch(
+            OnsMetricsStats.getInstance().logPreferredSubSwitch(
                     telemetryResult,
                     mCallerType,
                     mDirection,
                     mIsValidationRequested,
                     mCarrierId,
                     latencyMillis,
-                    validationLatencyMillis
+                    validationLatencyMillis,
+                    OnsMetricsStats.LOGGING_SOURCE_PLATFORM
             );
         }
     }
@@ -1196,7 +1197,7 @@ public class ONSProfileSelector {
         public void onComplete(int result) {
             long latencyMillis = android.os.SystemClock.elapsedRealtime() - mStartTimeRealtime;
             if (Flags.enableOnsTelemetry()) {
-                OnsMetricsStats.logUpdateAvailableNetworks(
+                OnsMetricsStats.getInstance().logUpdateAvailableNetworks(
                         mapUpdateNetworksResult(result),
                         mCallerType,
                         latencyMillis,
@@ -1207,7 +1208,8 @@ public class ONSProfileSelector {
                         mTelemetryCellsScanned,
                         mTelemetryCellsMatched,
                         mTelemetrySwitchLatency,
-                        mTelemetrySwitchOccurred);
+                        mTelemetrySwitchOccurred,
+                        OnsMetricsStats.LOGGING_SOURCE_PLATFORM);
             }
 
             if (mClientCallback != null) {

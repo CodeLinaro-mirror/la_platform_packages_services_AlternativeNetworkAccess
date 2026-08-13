@@ -90,20 +90,41 @@ public class OnsMetricsStats {
             ONS_UPDATE_AVAILABLE_NETWORKS_COMPLETE__BAND_SCANNED__BAND_NR_BAND71;
     public static final int BAND_BOTH =
             ONS_UPDATE_AVAILABLE_NETWORKS_COMPLETE__BAND_SCANNED__BAND_BOTH;
+
+    // Constants matching atoms.proto enums for LoggingSource
+    public static final int LOGGING_SOURCE_UNKNOWN =
+            ONS_PREFERRED_SUB_SWITCH__LOGGING_SOURCE__LOGGING_SOURCE_UNKNOWN;
+    public static final int LOGGING_SOURCE_MAINLINE =
+            ONS_PREFERRED_SUB_SWITCH__LOGGING_SOURCE__LOGGING_SOURCE_MAINLINE;
+    public static final int LOGGING_SOURCE_PLATFORM =
+            ONS_PREFERRED_SUB_SWITCH__LOGGING_SOURCE__LOGGING_SOURCE_PLATFORM;
+
+
+    private static OnsMetricsStats sInstance = new OnsMetricsStats();
+
+    public static OnsMetricsStats getInstance() {
+        return sInstance;
+    }
+
+    public static void setInstanceForTest(OnsMetricsStats instance) {
+        sInstance = instance;
+    }
+
     public static final int BAND_OTHER =
             ONS_UPDATE_AVAILABLE_NETWORKS_COMPLETE__BAND_SCANNED__BAND_OTHER;
 
     /**
      * Logs OnsPreferredSubSwitch atom.
      */
-    public static void logPreferredSubSwitch(
+    public void logPreferredSubSwitch(
             int resultCode,
             int callerType,
             int direction,
             boolean isValidationRequested,
             int carrierId,
             long latencyMillis,
-            long validationLatencyMillis) {
+            long validationLatencyMillis,
+            int loggingSource) {
         write(
                 ONS_PREFERRED_SUB_SWITCH,
                 resultCode,
@@ -112,13 +133,14 @@ public class OnsMetricsStats {
                 isValidationRequested,
                 carrierId,
                 latencyMillis,
-                validationLatencyMillis);
+                validationLatencyMillis,
+                loggingSource);
     }
 
     /**
      * Logs OnsUpdateAvailableNetworksComplete atom.
      */
-    public static void logUpdateAvailableNetworks(
+    public void logUpdateAvailableNetworks(
             int resultCode,
             int callerType,
             long latencyMillis,
@@ -129,7 +151,8 @@ public class OnsMetricsStats {
             int cellsScanned,
             int cellsMatched,
             long switchLatencyMillis,
-            boolean switchOccurred) {
+            boolean switchOccurred,
+            int loggingSource) {
         write(
                 ONS_UPDATE_AVAILABLE_NETWORKS_COMPLETE,
                 resultCode,
@@ -142,6 +165,7 @@ public class OnsMetricsStats {
                 cellsScanned,
                 cellsMatched,
                 switchLatencyMillis,
-                switchOccurred);
+                switchOccurred,
+                loggingSource);
     }
 }
