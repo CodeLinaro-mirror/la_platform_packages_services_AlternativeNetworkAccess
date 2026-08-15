@@ -32,6 +32,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.RemoteException;
 import android.telephony.AvailableNetworkInfo;
+import android.telephony.AccessNetworkConstants;
 import android.telephony.CellInfo;
 import android.telephony.CellInfoLte;
 import android.telephony.CellInfoNr;
@@ -812,10 +813,15 @@ public class ONSProfileSelector {
             int callerType = enforceModifyPhoneStatePermission(mContext)
                     ? OnsMetricsStats.CALLER_SYSTEM : OnsMetricsStats.CALLER_CARRIER_APP;
             int carrierId = -1;
+            int telemetryBandScanned = OnsMetricsStats.BAND_UNKNOWN;
+
             if (availableNetworks != null && !availableNetworks.isEmpty()) {
                 carrierId = getSimCarrierId(availableNetworks.getFirst().getSubId());
+
+                telemetryBandScanned = getTelemetryBandScanned(availableNetworks);
             }
-            wrapper = new LoggingUpdateNetworksCallback(callbackStub, callerType, carrierId);
+            wrapper = new LoggingUpdateNetworksCallback(callbackStub, callerType, carrierId,
+                    telemetryBandScanned);
         }
 
         if (availableNetworks == null || availableNetworks.isEmpty()) {
@@ -854,7 +860,9 @@ public class ONSProfileSelector {
                     ? OnsMetricsStats.DIRECTION_CLEAR_PREFERRED
                     : OnsMetricsStats.DIRECTION_SET_PREFERRED;
 
-            int carrierId = getSimCarrierId(subId);
+            int targetSubIdForCarrier = (subId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID)
+                    ? getPreferredDataSubscriptionId() : subId;
+            int carrierId = getSimCarrierId(targetSubIdForCarrier);
 
             LoggingSetOpptCallback loggingCallback = new LoggingSetOpptCallback(
                     callbackStub, callerType, direction, needValidation, carrierId);
@@ -1002,12 +1010,49 @@ public class ONSProfileSelector {
                 AsyncTask.SERIAL_EXECUTOR, mProfileChangeListener);
     }
 
+
+    private int getTelemetryBandScanned(List<AvailableNetworkInfo> availableNetworks) {
+        boolean hasBand48 = false;
+        boolean hasBand71 = false;
+        boolean hasOther = false;
+
+        for (AvailableNetworkInfo network : availableNetworks) {
+            if (network.getBands() != null) {
+                for (int band : network.getBands()) {
+                    if (band == AccessNetworkConstants.EutranBand.BAND_48) {
+                        hasBand48 = true;
+                    } else if (band == AccessNetworkConstants.NgranBands.BAND_71) {
+                        hasBand71 = true;
+                    } else {
+                        hasOther = true;
+                    }
+                }
+            }
+        }
+
+        if (hasBand48 && hasBand71) {
+            return OnsMetricsStats.BAND_BOTH;
+        } else if (hasBand48) {
+            return OnsMetricsStats.BAND_LTE_BAND48;
+        } else if (hasBand71) {
+            return OnsMetricsStats.BAND_NR_BAND71;
+        } else if (hasOther) {
+            return OnsMetricsStats.BAND_OTHER;
+        }
+        return OnsMetricsStats.BAND_UNKNOWN;
+    }
+
     private int getSimCarrierId(int subId) {
         if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID
                 || subId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID) {
             return -1;
         }
+        // TODO(b/483580083): Remove `getActiveSubscriptionInfo` lookup later on if the current
+        // fallback caching logic performs well in metrics dashboards. We might not need this.
         SubscriptionInfo subInfo = mSubscriptionManager.getActiveSubscriptionInfo(subId);
+        if (subInfo == null) {
+            subInfo = getOpportunisticSubInfo(subId);
+        }
         return (subInfo != null) ? subInfo.getCarrierId() : -1;
     }
 
@@ -1166,7 +1211,7 @@ public class ONSProfileSelector {
     @VisibleForTesting
     class LoggingUpdateNetworksCallback implements IUpdateAvailableNetworksCallback {
         boolean mTelemetryScanOccurred = false;
-        int mTelemetryBandScanned = OnsMetricsStats.BAND_UNKNOWN;
+        int mTelemetryBandScanned;
         int mTelemetryCellsScanned = 0;
         int mTelemetryCellsMatched = 0;
         boolean mTelemetrySwitchOccurred = false;
@@ -1181,11 +1226,12 @@ public class ONSProfileSelector {
         private final int mCarrierId;
 
         LoggingUpdateNetworksCallback(IUpdateAvailableNetworksCallback clientCallback,
-                int callerType, int carrierId) {
+                int callerType, int carrierId, int telemetryBandScanned) {
             mClientCallback = clientCallback;
             mStartTimeRealtime = android.os.SystemClock.elapsedRealtime();
             mCallerType = callerType;
             mCarrierId = carrierId;
+            mTelemetryBandScanned = telemetryBandScanned;
         }
 
         @Override

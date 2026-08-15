@@ -42,6 +42,7 @@ import android.os.ServiceManager;
 import android.platform.test.annotations.EnableFlags;
 import android.platform.test.flag.junit.SetFlagsRule;
 import android.telephony.AvailableNetworkInfo;
+import android.telephony.AccessNetworkConstants;
 import android.telephony.CellIdentityLte;
 import android.telephony.CellIdentityNr;
 import android.telephony.CellInfo;
@@ -788,7 +789,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
         initONSProfileSelector();
         ONSProfileSelector.LoggingUpdateNetworksCallback cb =
                 mONSProfileSelector.new LoggingUpdateNetworksCallback(
-                        mUpdateAvailableNetworksCallback, OnsMetricsStats.CALLER_SYSTEM, 1);
+                        mUpdateAvailableNetworksCallback, OnsMetricsStats.CALLER_SYSTEM, 1, 0);
         assertEquals(mUpdateAvailableNetworksCallback.asBinder(), cb.asBinder());
         cb.onComplete(TelephonyManager.UPDATE_AVAILABLE_NETWORKS_SUCCESS);
         assertEquals(TelephonyManager.UPDATE_AVAILABLE_NETWORKS_SUCCESS, mResult);
@@ -799,7 +800,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
         initONSProfileSelector();
         ONSProfileSelector.LoggingUpdateNetworksCallback cb =
                 mONSProfileSelector.new LoggingUpdateNetworksCallback(
-                        mUpdateAvailableNetworksCallback, OnsMetricsStats.CALLER_SYSTEM, 1);
+                        mUpdateAvailableNetworksCallback, OnsMetricsStats.CALLER_SYSTEM, 1, 0);
         Field field = ONSProfileSelector.class.getDeclaredField("mNetworkScanCallback");
         field.setAccessible(true);
         field.set(mONSProfileSelector, cb);
@@ -1194,6 +1195,114 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
 
     @Test
     @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
+    public void testStartProfileSelection_telemetryBands() throws Exception {
+        runTelemetryBandTest(
+                List.of(AccessNetworkConstants.EutranBand.BAND_48,
+                        AccessNetworkConstants.NgranBands.BAND_71),
+                OnsMetricsStats.BAND_BOTH);
+
+        runTelemetryBandTest(
+                List.of(AccessNetworkConstants.EutranBand.BAND_48),
+                OnsMetricsStats.BAND_LTE_BAND48);
+
+        runTelemetryBandTest(
+                List.of(AccessNetworkConstants.NgranBands.BAND_71),
+                OnsMetricsStats.BAND_NR_BAND71);
+
+        runTelemetryBandTest(
+                List.of(AccessNetworkConstants.EutranBand.BAND_41),
+                OnsMetricsStats.BAND_OTHER);
+
+        runTelemetryBandTest(
+                List.of(),
+                OnsMetricsStats.BAND_UNKNOWN);
+    }
+
+    private void runTelemetryBandTest(List<Integer> bands, int expectedTelemetryBand)
+            throws Exception {
+        this.tearDown();
+        this.setUp();
+
+        int subId = 5;
+
+        Context mockContext = org.mockito.Mockito.mock(Context.class);
+        doReturn(Context.TELEPHONY_SUBSCRIPTION_SERVICE).when(mockContext)
+                .getSystemServiceName(SubscriptionManager.class);
+        doReturn(Context.TELEPHONY_SERVICE).when(mockContext)
+                .getSystemServiceName(TelephonyManager.class);
+        doReturn(Context.EUICC_SERVICE).when(mockContext)
+                .getSystemServiceName(EuiccManager.class);
+        doReturn(mSubscriptionManager).when(mockContext)
+                .getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+        doReturn(mMockTelephonyManager).when(mockContext)
+                .getSystemService(Context.TELEPHONY_SERVICE);
+        doReturn(mMockEuiccManager).when(mockContext)
+                .getSystemService(Context.EUICC_SERVICE);
+        doReturn(mSubscriptionBoundTelephonyManager).when(mMockTelephonyManager)
+                .createForSubscriptionId(anyInt());
+
+        initONSProfileSelector(mockContext);
+
+        SubscriptionInfo subscriptionInfo =
+                new SubscriptionInfo.Builder()
+                        .setId(subId)
+                        .setSimSlotIndex(1)
+                        .setMcc("310")
+                        .setMnc("210")
+                        .setEmbedded(true)
+                        .setOpportunistic(true)
+                        .setCarrierId(1)
+                        .setPortIndex(0)
+                        .build();
+        addActiveSubscriptions(List.of(subscriptionInfo));
+        addOppSubscriptions(List.of(subscriptionInfo));
+        addUiccCardInfo(List.of(new UiccPortInfo("1", 0, 0, false)));
+        doReturn(false).when(mMockEuiccManager).isSimPortAvailable(0);
+
+        doReturn(false).when(mSubscriptionManager).isActiveSubId(subId);
+        doReturn(List.of(subscriptionInfo)).when(mSubscriptionManager)
+                .getAvailableSubscriptionInfoList();
+
+        ArrayList<AvailableNetworkInfo> availableNetworks = new ArrayList<>();
+        ArrayList<Integer> bandsList = new ArrayList<>(bands);
+        availableNetworks.add(new AvailableNetworkInfo(subId, 1,
+                new ArrayList<>(List.of("310210")), bandsList));
+
+        doAnswer(mStartFastNetworkScanReceived)
+                .when(mONSNetworkScanCtlr)
+                .startFastNetworkScan(any());
+
+        runUntilReady(
+                () -> {
+                    mONSProfileSelector.mEuiccManager = mMockEuiccManager;
+                    mONSProfileSelector.updateOppSubs();
+                    mONSProfileSelector.startProfileSelection(availableNetworks,
+                            new IUpdateAvailableNetworksCallback.Stub() {
+                                @Override public void onComplete(int result) {}
+                            });
+                });
+
+        Field callbackField = ONSProfileSelector.class
+                .getDeclaredField("mNetworkScanCallback");
+        callbackField.setAccessible(true);
+        ONSProfileSelector.LoggingUpdateNetworksCallback cbSystem =
+                (ONSProfileSelector.LoggingUpdateNetworksCallback) callbackField
+                        .get(mONSProfileSelector);
+
+        Field bandScannedField = ONSProfileSelector
+                .LoggingUpdateNetworksCallback.class
+                .getDeclaredField("mTelemetryBandScanned");
+        bandScannedField.setAccessible(true);
+        assertEquals(expectedTelemetryBand, bandScannedField.get(cbSystem));
+
+        Field carrierIdField = ONSProfileSelector
+                .LoggingUpdateNetworksCallback.class
+                .getDeclaredField("mCarrierId");
+        carrierIdField.setAccessible(true);
+        assertEquals(1, carrierIdField.get(cbSystem));
+    }
+
+    @Test
     public void testStartProfileSelection_telemetryWrapperSetup() throws Exception {
         int subId = 5;
 
@@ -1230,6 +1339,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
         addOppSubscriptions(List.of(subscriptionInfo));
         addUiccCardInfo(List.of(new UiccPortInfo("1", 0, 0, false)));
         doReturn(false).when(mMockEuiccManager).isSimPortAvailable(0);
+        doReturn(false).when(mSubscriptionManager).isActiveSubId(subId);
 
         ArrayList<AvailableNetworkInfo> availableNetworks = new ArrayList<>();
         availableNetworks.add(new AvailableNetworkInfo(subId, 1,
@@ -1252,18 +1362,18 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
                             });
                 });
 
-        java.lang.reflect.Field callbackField = ONSProfileSelector.class
+        Field callbackField = ONSProfileSelector.class
                 .getDeclaredField("mNetworkScanCallback");
         callbackField.setAccessible(true);
         ONSProfileSelector.LoggingUpdateNetworksCallback cbSystem =
                 (ONSProfileSelector.LoggingUpdateNetworksCallback) callbackField
                         .get(mONSProfileSelector);
-        java.lang.reflect.Field callerTypeField = ONSProfileSelector
+        Field callerTypeField = ONSProfileSelector
                 .LoggingUpdateNetworksCallback.class
                 .getDeclaredField("mCallerType");
         callerTypeField.setAccessible(true);
         assertEquals(OnsMetricsStats.CALLER_SYSTEM, callerTypeField.get(cbSystem));
-        java.lang.reflect.Field carrierIdField = ONSProfileSelector
+        Field carrierIdField = ONSProfileSelector
                 .LoggingUpdateNetworksCallback.class
                 .getDeclaredField("mCarrierId");
         carrierIdField.setAccessible(true);
@@ -1296,12 +1406,11 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
         int subId = 5;
         initONSProfileSelector();
 
-        doReturn(false).when(mSubscriptionManager).isActiveSubId(subId);
 
         ArrayList<AvailableNetworkInfo> availableNetworks = new ArrayList<>();
         availableNetworks.add(new AvailableNetworkInfo(subId, 1,
                 new ArrayList<>(List.of("310210")), new ArrayList<>()));
-        java.lang.reflect.Field networksField = ONSProfileSelector.class
+        Field networksField = ONSProfileSelector.class
                 .getDeclaredField("mAvailableNetworkInfos");
         networksField.setAccessible(true);
         networksField.set(mONSProfileSelector, availableNetworks);
@@ -1310,9 +1419,9 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
                 mONSProfileSelector.new LoggingUpdateNetworksCallback(
                         new IUpdateAvailableNetworksCallback.Stub() {
                             @Override public void onComplete(int result) {}
-                        }, OnsMetricsStats.CALLER_SYSTEM, -1);
+                        }, OnsMetricsStats.CALLER_SYSTEM, -1, 0);
 
-        java.lang.reflect.Field field = ONSProfileSelector.class
+        Field field = ONSProfileSelector.class
                 .getDeclaredField("mNetworkScanCallback");
         field.setAccessible(true);
         field.set(mONSProfileSelector, cb);
@@ -1360,7 +1469,7 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
                     });
         });
 
-        java.lang.reflect.Field callbackField = ONSProfileSelector.class
+        Field callbackField = ONSProfileSelector.class
                 .getDeclaredField("mNetworkScanCallback");
         callbackField.setAccessible(true);
         ONSProfileSelector.LoggingUpdateNetworksCallback cb =
@@ -1379,16 +1488,16 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
                 mONSProfileSelector.new LoggingUpdateNetworksCallback(
                         new IUpdateAvailableNetworksCallback.Stub() {
                             @Override public void onComplete(int result) {}
-                        }, OnsMetricsStats.CALLER_SYSTEM, -1);
+                        }, OnsMetricsStats.CALLER_SYSTEM, -1, 0);
 
         cb.mTelemetrySwitchStartTime = android.os.SystemClock.elapsedRealtime() - 100;
 
-        java.lang.reflect.Field field = ONSProfileSelector.class
+        Field field = ONSProfileSelector.class
                 .getDeclaredField("mNetworkScanCallback");
         field.setAccessible(true);
         field.set(mONSProfileSelector, cb);
 
-        java.lang.reflect.Field subIdField = ONSProfileSelector.class.getDeclaredField("mSubId");
+        Field subIdField = ONSProfileSelector.class.getDeclaredField("mSubId");
         subIdField.setAccessible(true);
         subIdField.set(mONSProfileSelector, 5);
 
@@ -1462,4 +1571,26 @@ public class ONSProfileSelectorTest extends ONSBaseTest {
 
     }
 
+
+    @Test
+    @EnableFlags(Flags.FLAG_ENABLE_ONS_TELEMETRY)
+    public void testGetSimCarrierId_fallbackToOpportunistic() throws Exception {
+        int subId = 5;
+        SubscriptionInfo mockSubInfo = org.mockito.Mockito.mock(SubscriptionInfo.class);
+        doReturn(subId).when(mockSubInfo).getSubscriptionId();
+        doReturn(2).when(mockSubInfo).getCarrierId();
+
+        doReturn(null).when(mSubscriptionManager).getActiveSubscriptionInfo(subId);
+        doReturn(List.of(mockSubInfo)).when(mSubscriptionManager).getOpportunisticSubscriptions();
+
+        initONSProfileSelector();
+        mONSProfileSelector.updateOppSubs();
+
+        java.lang.reflect.Method method = ONSProfileSelector.class
+                .getDeclaredMethod("getSimCarrierId", int.class);
+        method.setAccessible(true);
+        int carrierId = (int) method.invoke(mONSProfileSelector, subId);
+
+        assertEquals(2, carrierId);
+    }
 }
